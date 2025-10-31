@@ -1,0 +1,216 @@
+/* detective.c
+   Detective Quest simplified core:
+   - Binary tree (map) to model mansion rooms and movement
+   - Binary Search Tree (BST) to store clues (string key)
+   - Hash table to map clue IDs to suspect names
+   Compile: gcc detective.c -o detective && ./detective
+*/
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MAX_STR 128
+#define HASH_N 53
+
+/* ---------- Map: Binary Tree (Room) ---------- */
+typedef struct Room {
+    char name[MAX_STR];
+    struct Room *left;   // e.g., corridor A
+    struct Room *right;  // e.g., corridor B
+    struct Room *parent;
+} Room;
+
+Room* create_room(const char *name) {
+    Room *r = malloc(sizeof(Room));
+    strncpy(r->name, name, MAX_STR-1);
+    r->name[MAX_STR-1] = 0;
+    r->left = r->right = r->parent = NULL;
+    return r;
+}
+
+Room* insert_room(Room *root, const char *name, Room **out_node) {
+    if (!root) {
+        Room *r = create_room(name);
+        if (out_node) *out_node = r;
+        return r;
+    }
+    // For deterministic insertion: use strcmp to decide left/right
+    if (strcmp(name, root->name) < 0) {
+        Room *child = insert_room(root->left, name, out_node);
+        if (root->left == NULL) { root->left = child; if (child) child->parent = root; }
+    } else {
+        Room *child = insert_room(root->right, name, out_node);
+        if (root->right == NULL) { root->right = child; if (child) child->parent = root; }
+    }
+    return root;
+}
+
+void print_map(Room *r, int depth) {
+    if (!r) return;
+    print_map(r->right, depth+1);
+    for (int i=0;i<depth;i++) printf("   ");
+    printf("%s\n", r->name);
+    print_map(r->left, depth+1);
+}
+
+/* ---------- Clues: BST ---------- */
+typedef struct Clue {
+    int id;
+    char text[MAX_STR];
+    struct Clue *left, *right;
+} Clue;
+
+Clue* new_clue(int id, const char *text) {
+    Clue *c = malloc(sizeof(Clue));
+    c->id = id;
+    strncpy(c->text, text, MAX_STR-1);
+    c->text[MAX_STR-1]=0;
+    c->left = c->right = NULL;
+    return c;
+}
+
+Clue* insert_clue(Clue *root, Clue *node) {
+    if (!root) return node;
+    if (strcmp(node->text, root->text) < 0) root->left = insert_clue(root->left, node);
+    else root->right = insert_clue(root->right, node);
+    return root;
+}
+
+Clue* search_clue(Clue *root, const char *text) {
+    if (!root) return NULL;
+    int cmp = strcmp(text, root->text);
+    if (cmp == 0) return root;
+    if (cmp < 0) return search_clue(root->left, text);
+    return search_clue(root->right, text);
+}
+
+void inorder_clues(Clue *root) {
+    if (!root) return;
+    inorder_clues(root->left);
+    printf("Clue ID %d: %s\n", root->id, root->text);
+    inorder_clues(root->right);
+}
+
+/* ---------- Hash table mapping clue_id -> suspect ---------- */
+typedef struct Link {
+    int clue_id;
+    char suspect[MAX_STR];
+    struct Link *next;
+} Link;
+
+Link* hash_table[HASH_N];
+
+unsigned int hash_id(int id) { return (unsigned int)id % HASH_N; }
+
+void link_clue_suspect(int clue_id, const char *suspect) {
+    unsigned int h = hash_id(clue_id);
+    Link *n = malloc(sizeof(Link));
+    n->clue_id = clue_id;
+    strncpy(n->suspect, suspect, MAX_STR-1);
+    n->suspect[MAX_STR-1] = 0;
+    n->next = hash_table[h];
+    hash_table[h] = n;
+}
+
+const char* lookup_suspect(int clue_id) {
+    unsigned int h = hash_id(clue_id);
+    Link *cur = hash_table[h];
+    while (cur) {
+        if (cur->clue_id == clue_id) return cur->suspect;
+        cur = cur->next;
+    }
+    return NULL;
+}
+
+/* ---------- Demo CLI ---------- */
+int main() {
+    // Build simple map
+    Room *map = NULL, *node = NULL;
+    map = insert_room(map, "Hall", NULL);
+    insert_room(map, "Library", NULL);
+    insert_room(map, "Kitchen", NULL);
+    insert_room(map, "Conservatory", NULL);
+    insert_room(map, "Ballroom", NULL);
+    insert_room(map, "Study", NULL);
+
+    printf("Mapa da mansao (visual):\n");
+    print_map(map, 0);
+
+    // BST of clues
+    Clue *clues = NULL;
+    int next_clue_id = 1;
+
+    // Add some clues
+    Clue *c1 = new_clue(next_clue_id++, "Fingerprint on candlestick");
+    Clue *c2 = new_clue(next_clue_id++, "Broken window glass");
+    Clue *c3 = new_clue(next_clue_id++, "Bloody glove");
+    Clue *c4 = new_clue(next_clue_id++, "Letter threatening victim");
+
+    clues = insert_clue(clues, c1);
+    clues = insert_clue(clues, c2);
+    clues = insert_clue(clues, c3);
+    clues = insert_clue(clues, c4);
+
+    printf("\nLista de pistas (in-order):\n");
+    inorder_clues(clues);
+
+    // link clues to suspects in hash
+    link_clue_suspect(1, "Professor Plum");
+    link_clue_suspect(2, "Miss Scarlet");
+    link_clue_suspect(3, "Colonel Mustard");
+
+    // Demo: find a clue and lookup suspect
+    char query[MAX_STR];
+    printf("\nDigite o texto de uma pista para buscar (ex: Bloody glove): ");
+    if (fgets(query, sizeof(query), stdin) == NULL) return 0;
+    query[strcspn(query, "\n")] = 0;
+
+    Clue *found = search_clue(clues, query);
+    if (found) {
+        printf("Achar: ID=%d, texto='%s'\n", found->id, found->text);
+        const char *sus = lookup_suspect(found->id);
+        if (sus) printf("Suspeito vinculado: %s\n", sus);
+        else printf("Nenhum suspeito vinculado ainda. Vinculando agora...\n");
+        if (!sus) {
+            char suspect[MAX_STR];
+            printf("Digite nome do suspeito para vincular a esta pista: ");
+            if (fgets(suspect, sizeof(suspect), stdin) != NULL) {
+                suspect[strcspn(suspect, "\n")] = 0;
+                link_clue_suspect(found->id, suspect);
+                printf("Vinculado: %s -> %s\n", found->text, suspect);
+            }
+        }
+    } else {
+        printf("Pista nao encontrada. Deseja inserir como nova? (s/n): ");
+        char ans = getchar();
+        getchar(); // consume newline
+        if (ans == 's' || ans == 'S') {
+            Clue *newc = new_clue(next_clue_id++, query);
+            clues = insert_clue(clues, newc);
+            printf("Pista inserida com ID %d\n", newc->id);
+            char suspect[MAX_STR];
+            printf("Digite nome do suspeito para vincular: ");
+            if (fgets(suspect, sizeof(suspect), stdin) != NULL) {
+                suspect[strcspn(suspect, "\n")] = 0;
+                link_clue_suspect(newc->id, suspect);
+                printf("Vinculado: %s -> %s\n", newc->text, suspect);
+            }
+        }
+    }
+
+    printf("\nPistas finais:\n"); inorder_clues(clues);
+
+    // print mapping
+    printf("\nMapeamento pista->suspeito:\n");
+    for (int i=0;i<HASH_N;i++) {
+        Link *cur = hash_table[i];
+        while (cur) {
+            printf("Clue %d -> %s\n", cur->clue_id, cur->suspect);
+            cur = cur->next;
+        }
+    }
+
+    // NOTE: For brevity we skip freeing every node (in a real project, free all allocated memory)
+    return 0;
+}
